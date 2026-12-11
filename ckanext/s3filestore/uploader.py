@@ -499,6 +499,8 @@ class S3ResourceUploader(BaseS3Uploader):
 
         self.use_filename = toolkit.asbool(config.get('ckanext.s3filestore.use_filename', False))
         self.delete_non_current_days = int(config.get('ckanext.s3filestore.delete_non_current_days', '-1'))
+        self.upload_package_metadata = toolkit.asbool(
+            config.get('ckanext.s3filestore.upload_package_metadata', True))
         self.storage_path = self.get_storage_path()
         self.filename = None
         self.old_filename = None
@@ -582,6 +584,13 @@ class S3ResourceUploader(BaseS3Uploader):
         path = config.get('ckanext.s3filestore.aws_storage_path', '')
         return os.path.join(path, 'resources')
 
+    def get_filename(self, id, filename=None):
+        if not filename:
+            filename = os.path.basename(
+                self.url or toolkit.get_action('resource_show')(
+                    {'ignore_auth': True}, {'id': id})['url'])
+        return munge.munge_filename(filename)
+
     def get_path(self, id, filename=None):
         '''Return the key used for this resource in S3.
 
@@ -591,12 +600,7 @@ class S3ResourceUploader(BaseS3Uploader):
         e.g.:
         my_storage_path/resources/165900ba-3c60-43c5-9e9c-9f8acd0aa93f/data.csv
         '''
-
-        if not filename:
-            filename = os.path.basename(
-                self.url or toolkit.get_action('resource_show')(
-                    {'ignore_auth': True}, {'id': id})['url'])
-        filename = munge.munge_filename(filename)
+        filename = self.get_filename(id, filename)
 
         directory = self.get_directory(id, self.storage_path)
         filepath = os.path.join(directory, filename)
@@ -663,8 +667,9 @@ class S3ResourceUploader(BaseS3Uploader):
         # file to the appropriate key in the AWS bucket.
         if self.filename:
             filepath = self.get_path(id, self.filename)
+            extra_metadata = self._get_resource_metadata() if self.upload_package_metadata else None
             self.upload_to_key(filepath, self.upload_file, acl=self._get_target_acl(id),
-                               extra_metadata=self._get_resource_metadata())
+                               extra_metadata=extra_metadata)
 
         # The resource form only sets self.clear (via the input clear_upload)
         # to True when an uploaded file is not replaced by another uploaded
@@ -707,9 +712,7 @@ class S3ResourceUploader(BaseS3Uploader):
         downloading the uploaded file from S3.
         '''
 
-        if not self.use_filename or filename is None:
-            filename = os.path.basename(self.url)
-        filename = munge.munge_filename(filename)
+        filename = self.get_filename(id, filename if self.use_filename else None)
         key_path = self.get_path(id, filename)
 
         if filename is None:
@@ -741,9 +744,7 @@ class S3ResourceUploader(BaseS3Uploader):
             raise OSError(errno.ENOENT)
 
     def metadata(self, id, filename=None):
-        if filename is None:
-            filename = os.path.basename(self.url)
-        filename = munge.munge_filename(filename)
+        filename = self.get_filename(id, filename if self.use_filename else None)
         key_path = self.get_path(id, filename)
 
         if filename is None:
